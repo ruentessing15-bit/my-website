@@ -1,0 +1,343 @@
+local WindUI = loadstring(game:HttpGet(
+    "https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"
+))()
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local HttpService = game:GetService("HttpService")
+
+local LocalPlayer = Players.LocalPlayer
+
+local function getRemoteTimeout(name, timeout)
+    timeout = timeout or 10
+
+    local remote = ReplicatedStorage:FindFirstChild(name)
+    if remote then
+        return remote
+    end
+
+    local start = os.clock()
+
+    while not remote and (os.clock() - start) < timeout do
+        remote = ReplicatedStorage:FindFirstChild(name)
+        if not remote then
+            task.wait(0.5)
+        end
+    end
+
+    return remote
+end
+
+local RandomRemote = getRemoteTimeout("Random", 10)
+
+local Window = WindUI:CreateWindow({
+    Title = "TV Defense Random",
+    Icon = "star",
+    Theme = "Dark",
+    Folder = "TVDefenseRandom",
+})
+
+local MainTab = Window:Tab({
+    Title = "Random",
+    Icon = "dice",
+})
+
+local isRolling = false
+local resultCount = 0
+
+local function getRarityColor(rarity)
+    if not rarity then
+        return Color3.fromRGB(160, 160, 190)
+    end
+
+    rarity = string.lower(tostring(rarity))
+
+    if rarity:find("legendary")
+        or rarity:find("mythic")
+        or rarity:find("god") then
+
+        return Color3.fromRGB(255, 180, 40)
+
+    elseif rarity:find("epic")
+        or rarity:find("super") then
+
+        return Color3.fromRGB(180, 80, 255)
+
+    elseif rarity:find("rare") then
+        return Color3.fromRGB(60, 160, 255)
+
+    elseif rarity:find("uncommon") then
+        return Color3.fromRGB(80, 220, 120)
+
+    elseif rarity:find("common") then
+        return Color3.fromRGB(160, 160, 170)
+    end
+
+    return Color3.fromRGB(160, 160, 190)
+end
+
+local function buildStatsString(data)
+    local parts = {}
+
+    if data.Damage ~= nil then
+        table.insert(parts, "DMG: " .. tostring(data.Damage))
+    end
+
+    if data.Range ~= nil then
+        table.insert(parts, "RNG: " .. tostring(data.Range))
+    end
+
+    if data.Speed ~= nil or data.Cooldown ~= nil then
+        table.insert(
+            parts,
+            "CD: " .. tostring(data.Cooldown or data.Speed)
+        )
+    end
+
+    if data.Cost ~= nil then
+        table.insert(parts, "Cost: " .. tostring(data.Cost))
+    end
+
+    if #parts == 0 then
+        return "Stats: --"
+    end
+
+    return "Stats: " .. table.concat(parts, "  |  ")
+end
+
+local function createCharacterCard(characterData, index)
+    if type(characterData) ~= "table" then
+        characterData = {
+            Name = tostring(characterData)
+        }
+    end
+
+    local name = characterData.Name
+        or characterData.name
+        or characterData.CharacterName
+        or "Unknown Character"
+
+    local rarity = characterData.Rarity
+        or characterData.rarity
+        or "Unknown"
+
+    local characterId = characterData.CharacterId
+        or characterData.Id
+        or characterData.id
+
+    local characterType = characterData.Type
+        or characterData.type
+        or "Unit"
+
+    local stats = buildStatsString(characterData)
+
+    resultCount += 1
+
+    local text = {
+        "Random Result #" .. tostring(resultCount),
+        "",
+        "Character: " .. tostring(name),
+        "Rarity: " .. tostring(rarity),
+        "Type: " .. tostring(characterType),
+        stats,
+    }
+
+    if characterId then
+        table.insert(text, "ID: " .. tostring(characterId))
+    end
+
+    table.insert(text, "Time: " .. os.date("%H:%M:%S"))
+
+    if MainTab.Paragraph then
+        MainTab:Paragraph({
+            Title = tostring(name),
+            Desc = table.concat(text, "\n"),
+        })
+    end
+end
+
+local function parseRemoteResponse(result)
+    local characters = {}
+
+    if type(result) == "table" then
+
+        if #result > 0 and type(result[1]) == "table" then
+            characters = result
+
+        elseif result.Name
+            or result.name
+            or result.CharacterName
+            or result.CharacterId
+            or result.Id then
+
+            characters = { result }
+
+        else
+            for _, value in pairs(result) do
+                if type(value) == "table" then
+                    if value.Name
+                        or value.name
+                        or value.CharacterName
+                        or value.CharacterId
+                        or value.Id then
+
+                        table.insert(characters, value)
+                    end
+                end
+            end
+        end
+
+    elseif type(result) == "string" then
+
+        local success, decoded = pcall(function()
+            return HttpService:JSONDecode(result)
+        end)
+
+        if success and type(decoded) == "table" then
+            return parseRemoteResponse(decoded)
+        end
+
+        characters = {
+            {
+                Name = result
+            }
+        }
+
+    elseif result ~= nil then
+
+        characters = {
+            {
+                Name = tostring(result)
+            }
+        }
+    end
+
+    return characters
+end
+
+local function clearResults()
+    resultCount = 0
+
+    if MainTab.Paragraph then
+        MainTab:Paragraph({
+            Title = "Results Cleared",
+            Desc = "Random character results have been cleared.",
+        })
+    end
+end
+
+local function doRoll()
+    if isRolling then
+        return
+    end
+
+    if not RandomRemote then
+        RandomRemote = getRemoteTimeout("Random", 10)
+    end
+
+    if not RandomRemote then
+        WindUI:Notify({
+            Title = "Random Error",
+            Content = "Remote 'Random' not found in ReplicatedStorage after 10 seconds",
+            Icon = "solar:danger-bold",
+            Duration = 5,
+        })
+        return
+    end
+
+    isRolling = true
+
+    WindUI:Notify({
+        Title = "Random",
+        Content = "Rolling random character...",
+        Icon = "solar:dice-bold",
+        Duration = 2,
+    })
+
+    local success, result = pcall(function()
+        return RandomRemote:InvokeServer(
+            1,
+            "RANDOM",
+            true
+        )
+    end)
+
+    if success then
+
+        local characters = parseRemoteResponse(result)
+
+        if #characters > 0 then
+
+            for index, characterData in ipairs(characters) do
+                createCharacterCard(characterData, index)
+            end
+
+            WindUI:Notify({
+                Title = "Random Success",
+                Content = "Received " .. tostring(#characters) .. " result(s)",
+                Icon = "solar:check-circle-bold",
+                Duration = 3,
+            })
+
+        else
+
+            WindUI:Notify({
+                Title = "Random",
+                Content = "Remote executed but no character data found in the result",
+                Icon = "solar:info-circle-bold",
+                Duration = 3,
+            })
+
+            if result ~= nil then
+                createCharacterCard({
+                    Name = tostring(result)
+                }, 1)
+            end
+        end
+
+    else
+
+        warn("Random Remote Error:", result)
+
+        WindUI:Notify({
+            Title = "Random Error",
+            Content = tostring(result),
+            Icon = "solar:danger-bold",
+            Duration = 5,
+        })
+    end
+
+    isRolling = false
+end
+
+MainTab:Button({
+    Title = "Roll Random",
+    Icon = "dice",
+    Callback = function()
+        doRoll()
+    end,
+})
+
+MainTab:Space()
+
+MainTab:Button({
+    Title = "Clear Results",
+    Icon = "trash",
+    Callback = function()
+        clearResults()
+    end,
+})
+
+MainTab:Space()
+
+MainTab:Paragraph({
+    Title = "TV Defense Random",
+    Desc = "Press Roll Random to call the Random remote and display the received character data",
+})
+
+WindUI:Notify({
+    Title = "TV Defense Random",
+    Content = "Hub Loaded Successfully",
+    Icon = "solar:bell-bold",
+    Duration = 5,
+})
